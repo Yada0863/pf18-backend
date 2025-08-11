@@ -3,7 +3,7 @@ import { pgTable, serial, varchar, boolean, timestamp, date, pgEnum } from "driz
 
 export const priorityEnum = pgEnum("priority_enum", ["low", "medium", "high"]);
 
-export const todo = pgTable("todo", {
+export const todoTable = pgTable("todo", {
   id: serial("id").primaryKey(),
   todoText: varchar("todo_text", { length: 255 }).notNull(),
   isDone: boolean("is_done").notNull().default(false),
@@ -14,4 +14,3 @@ export const todo = pgTable("todo", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
-export { todo as todoTable };

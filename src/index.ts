@@ -1,3 +1,4 @@
+// src/index.ts
 import "dotenv/config";
 import express, { type ErrorRequestHandler } from "express";
 import morgan from "morgan";
@@ -13,7 +14,8 @@ const app = express();
 
 app.use(morgan("dev"));
 app.use(helmet());
-app.use(cors({ origin: false })); // ใช้ผ่าน proxy /api
+// ใช้ proxy ของ Vite => ปิด CORS ฝั่งนี้ไว้ได้
+app.use(cors({ origin: false }));
 app.use(express.json());
 
 // GET all
@@ -26,7 +28,7 @@ app.get("/todo", async (_req, res, next) => {
   }
 });
 
-// POST create (รองรับฟิลด์ครบ)
+// POST create (ฟิลด์ครบ)
 app.post("/todo", async (req, res, next) => {
   try {
     const {
@@ -39,8 +41,7 @@ app.post("/todo", async (req, res, next) => {
     } = req.body ?? {};
     if (!todoText || typeof todoText !== "string") throw new Error("Empty todoText");
 
-    const [row] = await db
-      .insert(todoTable)
+    const [row] = await db.insert(todoTable)
       .values({ todoText, category, priority, deadline, color, isDone })
       .returning();
 
@@ -50,12 +51,11 @@ app.post("/todo", async (req, res, next) => {
   }
 });
 
-// (คงไว้) PUT create (สไตล์อาจารย์)
+// PUT create (แบบอาจารย์)
 app.put("/todo", async (req, res, next) => {
   try {
     const todoText = (req.body?.todoText ?? "").trim();
     if (!todoText) throw new Error("Empty todoText");
-
     const [row] = await db.insert(todoTable).values({ todoText }).returning();
     res.json({ msg: "Insert successfully", data: row });
   } catch (err) {
@@ -63,7 +63,7 @@ app.put("/todo", async (req, res, next) => {
   }
 });
 
-// PATCH update (รองรับทั้งแก้ข้อความหรือ toggle isDone)
+// PATCH update (แก้ข้อความ/สลับ isDone)
 app.patch("/todo", async (req, res, next) => {
   try {
     const id = Number(req.body?.id ?? 0);
@@ -101,7 +101,7 @@ app.delete("/todo", async (req, res, next) => {
   }
 });
 
-// delete all
+// ลบทั้งหมด (ใช้กับ Cypress)
 app.post("/todo/all", async (_req, res, next) => {
   try {
     await db.delete(todoTable);
@@ -111,7 +111,7 @@ app.post("/todo/all", async (_req, res, next) => {
   }
 });
 
-// error middleware
+// error handler
 const jsonErrorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
   debug(err?.message || err);
   res.status(500).send({
