@@ -1,130 +1,128 @@
 import "dotenv/config";
-import { dbClient } from "@db/client.js";
-import { todoTable } from "@db/schema.js";
+import express, { type ErrorRequestHandler } from "express";
+import morgan from "morgan";
+import helmet from "helmet";
 import cors from "cors";
 import Debug from "debug";
+import { db } from "@db/client.js";
+import { todoTable } from "@db/schema.js";
 import { eq } from "drizzle-orm";
-import type { ErrorRequestHandler } from "express";
-import express from "express";
-import helmet from "helmet";
-import morgan from "morgan";
-const debug = Debug("pf-backend");
 
-//Intializing the express app
+const debug = Debug("pf-backend");
 const app = express();
 
-//Middleware
-app.use(morgan("dev", { immediate: false }));
+app.use(morgan("dev"));
 app.use(helmet());
-app.use(
-  cors({
-    origin: false, // Disable CORS
-    // origin: "*", // Allow all origins
-  })
-);
-// Extracts the entire body portion of an incoming request stream and exposes it on req.body.
+app.use(cors({ origin: false })); // ใช้ผ่าน proxy /api
 app.use(express.json());
 
-// Query
-app.get("/todo", async (req, res, next) => {
+// GET all
+app.get("/todo", async (_req, res, next) => {
   try {
-    const results = await dbClient.query.todoTable.findMany();
-    res.json(results);
+    const rows = await db.select().from(todoTable);
+    res.json(rows);
   } catch (err) {
     next(err);
   }
 });
 
-// Insert
+// POST create (รองรับฟิลด์ครบ)
+app.post("/todo", async (req, res, next) => {
+  try {
+    const {
+      todoText,
+      category = "งาน",
+      priority = "medium",
+      deadline = null,
+      color = null,
+      isDone = false,
+    } = req.body ?? {};
+    if (!todoText || typeof todoText !== "string") throw new Error("Empty todoText");
+
+    const [row] = await db
+      .insert(todoTable)
+      .values({ todoText, category, priority, deadline, color, isDone })
+      .returning();
+
+    res.json({ msg: "Insert successfully", data: row });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// (คงไว้) PUT create (สไตล์อาจารย์)
 app.put("/todo", async (req, res, next) => {
   try {
-    const todoText = req.body.todoText ?? "";
+    const todoText = (req.body?.todoText ?? "").trim();
     if (!todoText) throw new Error("Empty todoText");
-    const result = await dbClient
-      .insert(todoTable)
-      .values({
-        todoText,
-      })
-      .returning({ id: todoTable.id, todoText: todoTable.todoText });
-    res.json({ msg: `Insert successfully`, data: result[0] });
+
+    const [row] = await db.insert(todoTable).values({ todoText }).returning();
+    res.json({ msg: "Insert successfully", data: row });
   } catch (err) {
     next(err);
   }
 });
 
-// Update
+// PATCH update (รองรับทั้งแก้ข้อความหรือ toggle isDone)
 app.patch("/todo", async (req, res, next) => {
   try {
-    const id = req.body.id ?? "";
-    const todoText = req.body.todoText ?? "";
-    if (!todoText || !id) throw new Error("Empty todoText or id");
+    const id = Number(req.body?.id ?? 0);
+    const hasText = typeof req.body?.todoText === "string";
+    const hasDone = typeof req.body?.isDone === "boolean";
+    if (!id || (!hasText && !hasDone)) throw new Error("Require id and todoText or isDone");
 
-    // Check for existence if data
-    const results = await dbClient.query.todoTable.findMany({
-      where: eq(todoTable.id, id),
-    });
-    if (results.length === 0) throw new Error("Invalid id");
+    const exist = await db.select().from(todoTable).where(eq(todoTable.id, id));
+    if (exist.length === 0) throw new Error("Invalid id");
 
-    const result = await dbClient
-      .update(todoTable)
-      .set({ todoText })
-      .where(eq(todoTable.id, id))
-      .returning({ id: todoTable.id, todoText: todoTable.todoText });
-    res.json({ msg: `Update successfully`, data: result });
+    const setObj: Partial<typeof todoTable.$inferInsert> = {};
+    if (hasText) setObj.todoText = req.body.todoText;
+    if (hasDone) setObj.isDone = req.body.isDone;
+
+    const [row] = await db.update(todoTable).set(setObj).where(eq(todoTable.id, id)).returning();
+    res.json({ msg: "Update successfully", data: row });
   } catch (err) {
     next(err);
   }
 });
 
-// Delete
+// DELETE by id
 app.delete("/todo", async (req, res, next) => {
   try {
-    const id = req.body.id ?? "";
+    const id = Number(req.body?.id ?? 0);
     if (!id) throw new Error("Empty id");
 
-    // Check for existence if data
-    const results = await dbClient.query.todoTable.findMany({
-      where: eq(todoTable.id, id),
-    });
-    if (results.length === 0) throw new Error("Invalid id");
+    const exist = await db.select().from(todoTable).where(eq(todoTable.id, id));
+    if (exist.length === 0) throw new Error("Invalid id");
 
-    await dbClient.delete(todoTable).where(eq(todoTable.id, id));
-    res.json({
-      msg: `Delete successfully`,
-      data: { id },
-    });
+    await db.delete(todoTable).where(eq(todoTable.id, id));
+    res.json({ msg: "Delete successfully", data: { id } });
   } catch (err) {
     next(err);
   }
 });
 
-app.post("/todo/all", async (req, res, next) => {
+// delete all
+app.post("/todo/all", async (_req, res, next) => {
   try {
-    await dbClient.delete(todoTable);
-    res.json({
-      msg: `Delete all rows successfully`,
-      data: {},
-    });
+    await db.delete(todoTable);
+    res.json({ msg: "Delete all rows successfully", data: {} });
   } catch (err) {
     next(err);
   }
 });
 
-// JSON Error Middleware
-const jsonErrorHandler: ErrorRequestHandler = (err, req, res, next) => {
-  debug(err.message);
-  const errorResponse = {
-    message: err.message || "Internal Server Error",
-    type: err.name || "Error",
-    stack: err.stack,
-  };
-  res.status(500).send(errorResponse);
+// error middleware
+const jsonErrorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
+  debug(err?.message || err);
+  res.status(500).send({
+    message: err?.message || "Internal Server Error",
+    type: err?.name || "Error",
+    stack: err?.stack,
+  });
 };
 app.use(jsonErrorHandler);
 
-// Running app
-const PORT = process.env.PORT || 3000;
-// * Running app
-app.listen(PORT, async () => {
+const PORT = Number(process.env.PORT ?? 3000);
+app.listen(PORT, () => {
   debug(`Listening on port ${PORT}: http://localhost:${PORT}`);
 });
